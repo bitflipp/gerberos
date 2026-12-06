@@ -155,11 +155,7 @@ func (b *ipsetBackend) save() error {
 }
 
 func (b *ipsetBackend) restoreIpsets() error {
-	p := b.runner.configuration.SaveFilePath
-	if err := checkSaveFile(p); err != nil {
-		return err
-	}
-	f, err := os.Open(p)
+	f, err := openSaveFile(b.runner.configuration.SaveFilePath)
 	if err != nil {
 		return err
 	}
@@ -337,10 +333,15 @@ func (b *nftBackend) save() error {
 }
 
 func (b *nftBackend) restoreSets() error {
-	if err := checkSaveFile(b.runner.configuration.SaveFilePath); err != nil {
+	// The verified file is passed via stdin ("-f -"), so that nft does not
+	// re-open the path after the checks.
+	f, err := openSaveFile(b.runner.configuration.SaveFilePath)
+	if err != nil {
 		return err
 	}
-	_, _, err := b.runner.executor.execute("nft", "-f", b.runner.configuration.SaveFilePath)
+	defer f.Close()
+
+	_, _, err = b.runner.executor.executeWithStd(f, nil, "nft", "-f", "-")
 
 	return err
 }
