@@ -8,31 +8,81 @@ import (
 	"syscall"
 )
 
-// checkSaveFile makes sure the file to be restored is a regular file, owned
-// by the current user and not writable by anybody else, because its content
-// is handed to ipset/nft with elevated privileges.
-func checkSaveFile(path string) error {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
+// checkSaveFileInfo makes sure the given file info describes a regular file
+// with a single hard link, owned by the current user and not writable by
+// anybody else, because the file content is handed to ipset/nft with elevated
+// privileges.
+func checkSaveFileInfo(path string, fi os.FileInfo) error {
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf(`"%s" is not a regular file`, path)
 	}
 	if fi.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf(`"%s" is writable by group or others`, path)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
-		return fmt.Errorf(`"%s" is not owned by the current user`, path)
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if int(st.Uid) != os.Geteuid() {
+			return fmt.Errorf(`"%s" is not owned by the current user`, path)
+		}
+		if st.Nlink != 1 {
+			return fmt.Errorf(`"%s" has multiple hard links`, path)
+		}
 	}
 	return nil
+}
+
+// checkSaveFileDir makes sure the directory containing the save file is owned
+// by the current user and not writable by anybody else, so that the save file
+// cannot be planted or replaced by others.
+func checkSaveFileDir(path string) error {
+	dir := filepath.Dir(path)
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf(`"%s" is not a directory`, dir)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf(`directory "%s" is writable by group or others`, dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf(`directory "%s" is not owned by the current user`, dir)
+	}
+	return nil
+}
+
+// openSaveFile opens the save file for reading without following a symlink
+// planted at path and verifies the opened file itself, so that the checks
+// cannot be bypassed by replacing the file after they were performed.
+func openSaveFile(path string) (*os.File, error) {
+	if err := checkSaveFileDir(path); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := checkSaveFileInfo(path, fi); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // writeSaveFile atomically replaces path with the data produced by write. The
 // file is created with mode 0600 in the same directory and renamed into
 // place, which also prevents following a symlink planted at path.
 func writeSaveFile(path string, write func(w io.Writer) error) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	dir := filepath.Dir(path)
+	if err := checkSaveFileDir(path); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -52,5 +102,14 @@ func writeSaveFile(path string, write func(w io.Writer) error) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err = os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	// Ensure the rename itself is durable, too.
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

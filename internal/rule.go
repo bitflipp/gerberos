@@ -170,7 +170,11 @@ func (r *rule) initializeAggregate() error {
 		res = append(res, re)
 	}
 
-	r.aggregate = newAggregate(i, res, r.runner.stopped.Done())
+	a, err := newAggregate(i, res, r.runner.stopped.Done())
+	if err != nil {
+		return err
+	}
+	r.aggregate = a
 
 	return nil
 }
