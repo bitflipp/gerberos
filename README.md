@@ -31,8 +31,6 @@ If you find any bugs or want any features (without breaking the philosophy of mi
 
 ## Security considerations
 
-See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the audit this section is based on.
-
 - **Spoofable sources.** Packets without a completed handshake (blocked SYNs in the kernel log, UDP, ...) carry attacker-chosen source addresses. A rule banning those addresses can be abused to get arbitrary hosts banned. Use the `ignore` option for hosts you depend on (gateway, DNS, monitoring, admin networks) and prefer rules based on completed sessions, e.g. failed logins. Loopback, link-local, multicast and the host's own addresses are always ignored by default.
 - **IPv6.** Single addresses are trivially rotated within a /64. Consider `ipv6Prefix = 64`.
 - **Capacity.** With the ipset backend, no more than `maxElements` addresses can be banned at once.
