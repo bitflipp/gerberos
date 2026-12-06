@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -182,10 +183,11 @@ func (b *ipsetBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 		s = b.ipset6Name
 	}
 	ds := int64(d.Seconds())
-	if _, _, err := b.runner.executor.execute("ipset", "test", s, ip.String()); err != nil {
-		if _, _, err := b.runner.executor.execute("ipset", "add", s, ip.String(), "timeout", fmt.Sprint(ds)); err != nil {
-			return err
+	if _, _, err := b.runner.executor.execute("ipset", "add", s, ip.String(), "timeout", fmt.Sprint(ds)); err != nil {
+		if _, _, terr := b.runner.executor.execute("ipset", "test", s, ip.String()); terr == nil {
+			return nil
 		}
+		return err
 	}
 	return nil
 }
@@ -320,10 +322,10 @@ func (b *nftBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 		t, tn, sn = "ip6", b.table6Name, b.set6Name
 	}
 	if s, ec, err := b.runner.executor.execute("nft", "add", "element", t, tn, sn, fmt.Sprintf("{ %s timeout %ds }", ip, ds)); err != nil {
-		if ec == 1 {
-			// This IP is probably already in set. Ignore the error. This is to be reworked
-			// when support for nft < v1.0.0 is dropped. However, since Ubuntu 20.04 only has
-			// v0.9.3, this is needed.
+		if ec == 1 && strings.Contains(s, "exist") {
+			// This IP is already in the set. This is to be reworked when support for
+			// nft < v1.0.0 is dropped. However, since Ubuntu 20.04 only has v0.9.3,
+			// this is needed.
 			return nil
 		}
 		return fmt.Errorf(`failed to add element to set "%s": %s`, b.set6Name, s)

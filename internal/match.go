@@ -68,11 +68,7 @@ func (r *rule) matchAggregate(line string) (*match, error) {
 		}
 		id := sm["id"]
 
-		a.registryMutex.Lock()
-		if ip, e := a.registry[id]; e {
-			delete(a.registry, id)
-			a.registryMutex.Unlock()
-
+		if ip, ok := a.get(id); ok {
 			return &match{
 				line:   line,
 				time:   time.Now(),
@@ -81,7 +77,6 @@ func (r *rule) matchAggregate(line string) (*match, error) {
 				regexp: re,
 			}, nil
 		}
-		a.registryMutex.Unlock()
 	}
 
 	for _, re := range r.regexp {
@@ -108,20 +103,8 @@ func (r *rule) matchAggregate(line string) (*match, error) {
 			return nil, fmt.Errorf(`failed to match ID`)
 		}
 
-		a.registryMutex.Lock()
-		a.registry[id] = ip
+		a.set(id, ip)
 		log.Debug().Str("rule", r.name).Str("id", id).IPAddr("ip", ip).Msg("added ID to registry")
-		a.registryMutex.Unlock()
-
-		go func(id string) {
-			time.Sleep(a.interval)
-			a.registryMutex.Lock()
-			if ip, e := a.registry[id]; e {
-				delete(a.registry, id)
-				log.Debug().Str("rule", r.name).Str("id", id).IPAddr("ip", ip).Msg("removed ID from registry")
-			}
-			a.registryMutex.Unlock()
-		}(id)
 
 		return nil, errors.New("incomplete aggregate")
 	}

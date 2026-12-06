@@ -17,6 +17,12 @@ func (o *occurrences) add(ip net.IP) bool {
 	ips := ip.String()
 	t := time.Now()
 
+	for k, ts := range o.registry {
+		if t.Sub(ts[len(ts)-1]) > o.interval {
+			delete(o.registry, k)
+		}
+	}
+
 	log.Debug().IPAddr("ip", ip).Int("length", len(o.registry[ips])).Msg("updating occurrences")
 
 	if _, f := o.registry[ips]; !f {
