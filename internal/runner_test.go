@@ -257,11 +257,11 @@ func TestRunnerNftBackendBanFaulty(t *testing.T) {
 	testNoError(t, err)
 	rn.configuration.Backend = "nft"
 	testNoError(t, rn.Initialize())
-	rn.executor = newTestFaultyExecutor("", 1, errFault, "nft", "add", "element", "ip6", "gerberos6", "set6", "{ affe::affe timeout 3600s }")
+	rn.executor = newTestFaultyExecutor("Error: File exists", 1, errFault, "nft", "add", "element", "ip6", "gerberos6", "set6", "{ affe::affe timeout 3600s }")
 	testNoError(t, rn.backend.ban(net.ParseIP("affe::affe"), true, time.Hour))
 	rn.executor = newTestFaultyExecutor("", 2, errFault, "nft", "add", "element", "ip6", "gerberos6", "set6", "{ affe::affe timeout 3600s }")
 	testError(t, rn.backend.ban(net.ParseIP("affe::affe"), true, time.Hour))
-	rn.executor = newTestFaultyExecutor("", 1, errFault, "nft", "add", "element", "ip", "gerberos4", "set4", "{ 123.123.123.123 timeout 3600s }")
+	rn.executor = newTestFaultyExecutor("Error: File exists", 1, errFault, "nft", "add", "element", "ip", "gerberos4", "set4", "{ 123.123.123.123 timeout 3600s }")
 	testNoError(t, rn.backend.ban(net.ParseIP("123.123.123.123"), false, time.Hour))
 	rn.executor = newTestFaultyExecutor("", 2, errFault, "nft", "add", "element", "ip", "gerberos4", "set4", "{ 123.123.123.123 timeout 3600s }")
 	testError(t, rn.backend.ban(net.ParseIP("123.123.123.123"), false, time.Hour))

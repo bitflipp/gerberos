@@ -8,14 +8,24 @@ import (
 )
 
 type occurrences struct {
-	registry map[string][]time.Time
-	interval time.Duration
-	count    int
+	registry  map[string][]time.Time
+	interval  time.Duration
+	count     int
+	lastSweep time.Time
 }
 
 func (o *occurrences) add(ip net.IP) bool {
 	ips := ip.String()
 	t := time.Now()
+
+	if t.Sub(o.lastSweep) >= o.interval {
+		for k, ts := range o.registry {
+			if t.Sub(ts[len(ts)-1]) > o.interval {
+				delete(o.registry, k)
+			}
+		}
+		o.lastSweep = t
+	}
 
 	log.Debug().IPAddr("ip", ip).Int("length", len(o.registry[ips])).Msg("updating occurrences")
 
