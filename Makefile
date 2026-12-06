@@ -14,6 +14,7 @@ dist: clean
 release: dist
 	cp -r licenses-third-party gerberos.toml gerberos.service LICENSE dist
 	cd dist && tar czvf gerberos-$(VERSION).tar.gz *
+	cd dist && sha256sum gerberos-$(VERSION).tar.gz > gerberos-$(VERSION).tar.gz.sha256
 
 run: dist
 	dist/gerberos

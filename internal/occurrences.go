@@ -7,7 +7,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+const maxOccurrencesRegistrySize = 100000
+
 type occurrences struct {
+	maxSize   int
 	registry  map[string][]time.Time
 	interval  time.Duration
 	count     int
@@ -19,17 +22,22 @@ func (o *occurrences) add(ip net.IP) bool {
 	t := time.Now()
 
 	if t.Sub(o.lastSweep) >= o.interval {
-		for k, ts := range o.registry {
-			if t.Sub(ts[len(ts)-1]) > o.interval {
-				delete(o.registry, k)
-			}
-		}
-		o.lastSweep = t
+		o.sweep(t)
 	}
 
 	log.Debug().IPAddr("ip", ip).Int("length", len(o.registry[ips])).Msg("updating occurrences")
 
 	if _, f := o.registry[ips]; !f {
+		if len(o.registry) >= o.maxSize {
+			// Registry is full: drop expired entries and, if that does not help, an arbitrary one.
+			o.sweep(t)
+			for k := range o.registry {
+				if len(o.registry) < o.maxSize {
+					break
+				}
+				delete(o.registry, k)
+			}
+		}
 		o.registry[ips] = []time.Time{t}
 		return false
 	}
@@ -50,8 +58,18 @@ func (o *occurrences) add(ip net.IP) bool {
 	return false
 }
 
+func (o *occurrences) sweep(t time.Time) {
+	for k, ts := range o.registry {
+		if t.Sub(ts[len(ts)-1]) > o.interval {
+			delete(o.registry, k)
+		}
+	}
+	o.lastSweep = t
+}
+
 func newOccurrences(interval time.Duration, count int) *occurrences {
 	return &occurrences{
+		maxSize:  maxOccurrencesRegistrySize,
 		registry: make(map[string][]time.Time),
 		interval: interval,
 		count:    count,

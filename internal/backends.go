@@ -3,6 +3,7 @@ package gerberos
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 type backend interface {
 	initialize() error
 	ban(ip net.IP, ipv6 bool, d time.Duration) error
+	save() error
 	finalize() error
 }
 
@@ -26,24 +28,25 @@ type ipsetBackend struct {
 }
 
 func (b *ipsetBackend) deleteIpsetsAndIptablesEntries() error {
-	if s, ec, _ := b.runner.executor.execute("iptables", "-D", b.chainName, "-j", "DROP", "-m", "set", "--match-set", b.ipset4Name, "src"); ec > 2 {
-		return fmt.Errorf(`failed to delete iptables entry for set "%s": %s`, b.ipset4Name, s)
+	for _, t := range []struct{ tool, set string }{{"iptables", b.ipset4Name}, {"ip6tables", b.ipset6Name}} {
+		if s, ec, _ := b.runner.executor.execute(t.tool, "-D", b.chainName, "-j", "DROP", "-m", "set", "--match-set", t.set, "src"); ec > 2 {
+			return fmt.Errorf(`failed to delete %s entry for set "%s": %s`, t.tool, t.set, s)
+		}
+		// Always try to remove both jumps, regardless of the current configuration,
+		// because the chain can only be deleted when it is unreferenced.
+		for _, parent := range []string{"INPUT", "FORWARD"} {
+			if s, ec, _ := b.runner.executor.execute(t.tool, "-D", parent, "-j", b.chainName); ec > 2 {
+				return fmt.Errorf(`failed to delete %s entry for chain "%s": %s`, t.tool, b.chainName, s)
+			}
+		}
+		if s, ec, _ := b.runner.executor.execute(t.tool, "-X", b.chainName); ec > 2 {
+			return fmt.Errorf(`failed to delete %s chain "%s": %s`, t.tool, b.chainName, s)
+		}
 	}
-	if s, ec, _ := b.runner.executor.execute("iptables", "-D", "INPUT", "-j", b.chainName); ec > 2 {
-		return fmt.Errorf(`failed to delete iptables entry for chain "%s": %s`, b.chainName, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("iptables", "-X", b.chainName); ec > 2 {
-		return fmt.Errorf(`failed to delete iptables chain "%s": %s`, b.chainName, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("ip6tables", "-D", b.chainName, "-j", "DROP", "-m", "set", "--match-set", b.ipset6Name, "src"); ec > 2 {
-		return fmt.Errorf(`failed to delete ip6tables entry for set "%s": %s`, b.ipset6Name, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("ip6tables", "-D", "INPUT", "-j", b.chainName); ec > 2 {
-		return fmt.Errorf(`failed to delete ip6tables entry for chain "%s": %s`, b.chainName, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("ip6tables", "-X", b.chainName); ec > 2 {
-		return fmt.Errorf(`failed to delete ip6tables chain "%s": %s`, b.chainName, s)
-	}
+	return b.destroyIpsets()
+}
+
+func (b *ipsetBackend) destroyIpsets() error {
 	time.Sleep(250 * time.Millisecond) // Workaround for potential kernel lock problems
 	if s, ec, _ := b.runner.executor.execute("ipset", "destroy", b.ipset4Name); ec > 1 {
 		return fmt.Errorf(`failed to destroy ipset "%s": %s`, b.ipset4Name, s)
@@ -56,69 +59,111 @@ func (b *ipsetBackend) deleteIpsetsAndIptablesEntries() error {
 	return nil
 }
 
-func (b *ipsetBackend) createIpsets() error {
+func (b *ipsetBackend) createIpset4() error {
 	time.Sleep(250 * time.Millisecond) // Workaround for potential kernel lock problems
-	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset4Name, "hash:ip", "timeout", "0"); ec != 0 {
+	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset4Name, "hash:ip", "timeout", "0", "maxelem", fmt.Sprint(b.runner.maxElements)); ec != 0 {
 		return fmt.Errorf(`failed to create ipset "%s": %s`, b.ipset4Name, s)
 	}
+	return nil
+}
+
+func (b *ipsetBackend) createIpset6() error {
 	time.Sleep(250 * time.Millisecond) // Workaround for potential kernel lock problems
-	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset6Name, "hash:ip", "family", "inet6", "timeout", "0"); ec != 0 {
+	t := "hash:ip"
+	if b.runner.ipv6Prefix < 128 {
+		t = "hash:net"
+	}
+	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset6Name, t, "family", "inet6", "timeout", "0", "maxelem", fmt.Sprint(b.runner.maxElements)); ec != 0 {
 		return fmt.Errorf(`failed to create ipset "%s": %s`, b.ipset6Name, s)
 	}
+	return nil
+}
 
+func (b *ipsetBackend) createIpsets() error {
+	if err := b.createIpset4(); err != nil {
+		return err
+	}
+	return b.createIpset6()
+}
+
+// createMissingIpsets creates the sets that are absent, e.g. because the
+// restored save file was empty or did not contain them.
+func (b *ipsetBackend) createMissingIpsets() error {
+	s, _, err := b.runner.executor.execute("ipset", "list", "-n")
+	if err != nil {
+		return fmt.Errorf("failed to list ipsets: %s", s)
+	}
+	names := strings.Fields(s)
+	has := func(n string) bool {
+		for _, x := range names {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(b.ipset4Name) {
+		if err := b.createIpset4(); err != nil {
+			return err
+		}
+	}
+	if !has(b.ipset6Name) {
+		if err := b.createIpset6(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 func (b *ipsetBackend) createIptablesEntries() error {
-	if s, ec, _ := b.runner.executor.execute("iptables", "-N", b.chainName); ec != 0 {
-		return fmt.Errorf(`failed to create iptables chain "%s": %s`, b.chainName, s)
+	parents := []string{"INPUT"}
+	if b.runner.configuration.Forward {
+		parents = append(parents, "FORWARD")
 	}
-	if s, ec, _ := b.runner.executor.execute("iptables", "-I", b.chainName, "-j", "DROP", "-m", "set", "--match-set", b.ipset4Name, "src"); ec != 0 {
-		return fmt.Errorf(`failed to create iptables entry for set "%s": %s`, b.ipset4Name, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("iptables", "-I", "INPUT", "-j", b.chainName); ec != 0 {
-		return fmt.Errorf(`failed to create iptables entry for chain "%s": %s`, b.chainName, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("ip6tables", "-N", b.chainName); ec != 0 {
-		return fmt.Errorf(`failed to create ip6tables chain "%s": %s`, b.chainName, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("ip6tables", "-I", b.chainName, "-j", "DROP", "-m", "set", "--match-set", b.ipset6Name, "src"); ec != 0 {
-		return fmt.Errorf(`failed to create ip6tables entry for set "%s": %s`, b.ipset6Name, s)
-	}
-	if s, ec, _ := b.runner.executor.execute("ip6tables", "-I", "INPUT", "-j", b.chainName); ec != 0 {
-		return fmt.Errorf(`failed to create ip6tables entry for chain "%s": %s`, b.chainName, s)
+	for _, t := range []struct{ tool, set string }{{"iptables", b.ipset4Name}, {"ip6tables", b.ipset6Name}} {
+		if s, ec, _ := b.runner.executor.execute(t.tool, "-N", b.chainName); ec != 0 {
+			return fmt.Errorf(`failed to create %s chain "%s": %s`, t.tool, b.chainName, s)
+		}
+		if s, ec, _ := b.runner.executor.execute(t.tool, "-I", b.chainName, "-j", "DROP", "-m", "set", "--match-set", t.set, "src"); ec != 0 {
+			return fmt.Errorf(`failed to create %s entry for set "%s": %s`, t.tool, t.set, s)
+		}
+		for _, parent := range parents {
+			if s, ec, _ := b.runner.executor.execute(t.tool, "-I", parent, "-j", b.chainName); ec != 0 {
+				return fmt.Errorf(`failed to create %s entry for chain "%s" in %s: %s`, t.tool, b.chainName, parent, s)
+			}
+		}
 	}
 
 	return nil
 }
 
-func (b *ipsetBackend) saveIpsets() error {
-	f, err := os.Create(b.runner.configuration.SaveFilePath)
+func (b *ipsetBackend) save() error {
+	p := b.runner.configuration.SaveFilePath
+	if p == "" {
+		return nil
+	}
+	return writeSaveFile(p, func(w io.Writer) error {
+		// Only save the ipsets managed by gerberos. Restoring sets of other
+		// applications would fail as they already exist.
+		for _, n := range []string{b.ipset4Name, b.ipset6Name} {
+			if _, _, err := b.runner.executor.executeWithStd(nil, w, "ipset", "save", n); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (b *ipsetBackend) restoreIpsets() error {
+	p := b.runner.configuration.SaveFilePath
+	if err := checkSaveFile(p); err != nil {
+		return err
+	}
+	f, err := os.Open(p)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-
-	if _, _, err := b.runner.executor.executeWithStd(nil, f, "ipset", "save"); err != nil {
-		return err
-	}
-
-	// Always ensure file is saved to disk. This should prevent loss of banned IPs on shutdown.
-	return f.Sync()
-}
-
-func (b *ipsetBackend) restoreIpsets() error {
-	f, err := os.Open(b.runner.configuration.SaveFilePath)
-	if err != nil {
-		return err
-	}
-
-	defer func() {
-		f.Close()
-		if err := os.Remove(b.runner.configuration.SaveFilePath); err != nil {
-			log.Warn().Err(err).Msg("failed to delete save file")
-		}
-	}()
 
 	if _, _, err := b.runner.executor.executeWithStd(f, nil, "ipset", "restore"); err != nil {
 		return err
@@ -157,12 +202,30 @@ func (b *ipsetBackend) initialize() error {
 		return fmt.Errorf("failed to delete ipsets and iptables entries: %w", err)
 	}
 	if b.runner.configuration.SaveFilePath != "" {
+		p := b.runner.configuration.SaveFilePath
 		if err := b.restoreIpsets(); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				// Keep the file for inspection instead of deleting the banned IPs.
+				log.Warn().Str("saveFilePath", p).Err(err).Msg("failed to restore ipsets")
+				if rerr := os.Rename(p, p+".failed"); rerr != nil {
+					log.Warn().Err(rerr).Msg("failed to move save file aside")
+				}
+			}
+			// A partial restore might have created one of the sets.
+			if err := b.destroyIpsets(); err != nil {
+				return fmt.Errorf("failed to destroy ipsets: %w", err)
+			}
 			if err := b.createIpsets(); err != nil {
 				return fmt.Errorf("failed to create ipsets: %w", err)
 			}
 		} else {
-			log.Info().Str("saveFilePath", b.runner.configuration.SaveFilePath).Msg("restored ipsets")
+			log.Info().Str("saveFilePath", p).Msg("restored ipsets")
+			if err := os.Remove(p); err != nil {
+				log.Warn().Err(err).Msg("failed to delete save file")
+			}
+			if err := b.createMissingIpsets(); err != nil {
+				return fmt.Errorf("failed to create ipsets: %w", err)
+			}
 		}
 	} else {
 		log.Warn().Msg("not persisting ipsets")
@@ -183,8 +246,9 @@ func (b *ipsetBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 		s = b.ipset6Name
 	}
 	ds := int64(d.Seconds())
-	if _, _, err := b.runner.executor.execute("ipset", "add", s, ip.String(), "timeout", fmt.Sprint(ds)); err != nil {
-		if _, _, terr := b.runner.executor.execute("ipset", "test", s, ip.String()); terr == nil {
+	target := b.runner.banTarget(ip, ipv6)
+	if _, _, err := b.runner.executor.execute("ipset", "add", s, target, "timeout", fmt.Sprint(ds)); err != nil {
+		if _, _, terr := b.runner.executor.execute("ipset", "test", s, target); terr == nil {
 			return nil
 		}
 		return err
@@ -194,7 +258,7 @@ func (b *ipsetBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 
 func (b *ipsetBackend) finalize() error {
 	if b.runner.configuration.SaveFilePath != "" {
-		if err := b.saveIpsets(); err != nil {
+		if err := b.save(); err != nil {
 			return fmt.Errorf(`failed to save ipsets to "%s": %w`, b.runner.configuration.SaveFilePath, err)
 		}
 	}
@@ -213,35 +277,35 @@ type nftBackend struct {
 }
 
 func (b *nftBackend) createTables() error {
-	if s, _, err := b.runner.executor.execute("nft", "add", "table", "ip", b.table4Name); err != nil {
-		return fmt.Errorf(`failed to add table "%s": %s`, b.table4Name, s)
+	hooks := []string{"input"}
+	if b.runner.configuration.Forward {
+		hooks = append(hooks, "forward")
 	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "set", "ip", b.table4Name, b.set4Name, "{ type ipv4_addr; flags timeout; }"); err != nil {
-		return fmt.Errorf(`failed to add ip set "%s": %s`, b.table4Name, s)
+	v6Flags := "flags timeout"
+	if b.runner.ipv6Prefix < 128 {
+		v6Flags = "flags interval, timeout"
 	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "chain", "ip", b.table4Name, "input", "{ type filter hook input priority 0; policy accept; }"); err != nil {
-		return fmt.Errorf(`failed to add input chain: %s`, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "flush", "chain", "ip", b.table4Name, "input"); err != nil {
-		return fmt.Errorf(`failed to flush input chain: %s`, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "rule", "ip", b.table4Name, "input", "ip", "saddr", "@"+b.set4Name, "reject"); err != nil {
-		return fmt.Errorf(`failed to add rule: %s`, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "table", "ip6", b.table6Name); err != nil {
-		return fmt.Errorf(`failed to create ip6 table "%s": %s`, b.table6Name, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "set", "ip6", b.table6Name, b.set6Name, "{ type ipv6_addr; flags timeout; }"); err != nil {
-		return fmt.Errorf(`failed to add ip set "%s": %s`, b.table6Name, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "chain", "ip6", b.table6Name, "input", "{ type filter hook input priority 0; policy accept; }"); err != nil {
-		return fmt.Errorf(`failed to add input chain: %s`, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "flush", "chain", "ip6", b.table6Name, "input"); err != nil {
-		return fmt.Errorf(`failed to flush input chain: %s`, s)
-	}
-	if s, _, err := b.runner.executor.execute("nft", "add", "rule", "ip6", b.table6Name, "input", "ip6", "saddr", "@"+b.set6Name, "reject"); err != nil {
-		return fmt.Errorf(`failed to add rule: %s`, s)
+	for _, t := range []struct{ family, table, set, typ, flags, addr string }{
+		{"ip", b.table4Name, b.set4Name, "ipv4_addr", "flags timeout", "ip"},
+		{"ip6", b.table6Name, b.set6Name, "ipv6_addr", v6Flags, "ip6"},
+	} {
+		if s, _, err := b.runner.executor.execute("nft", "add", "table", t.family, t.table); err != nil {
+			return fmt.Errorf(`failed to add %s table "%s": %s`, t.family, t.table, s)
+		}
+		if s, _, err := b.runner.executor.execute("nft", "add", "set", t.family, t.table, t.set, fmt.Sprintf("{ type %s; %s; }", t.typ, t.flags)); err != nil {
+			return fmt.Errorf(`failed to add set "%s": %s`, t.table, s)
+		}
+		for _, h := range hooks {
+			if s, _, err := b.runner.executor.execute("nft", "add", "chain", t.family, t.table, h, fmt.Sprintf("{ type filter hook %s priority 0; policy accept; }", h)); err != nil {
+				return fmt.Errorf(`failed to add %s chain: %s`, h, s)
+			}
+			if s, _, err := b.runner.executor.execute("nft", "flush", "chain", t.family, t.table, h); err != nil {
+				return fmt.Errorf(`failed to flush %s chain: %s`, h, s)
+			}
+			if s, _, err := b.runner.executor.execute("nft", "add", "rule", t.family, t.table, h, t.addr, "saddr", "@"+t.set, "reject"); err != nil {
+				return fmt.Errorf(`failed to add rule: %s`, s)
+			}
+		}
 	}
 
 	return nil
@@ -258,26 +322,24 @@ func (b *nftBackend) deleteTables() error {
 	return nil
 }
 
-func (b *nftBackend) saveSets() error {
-	f, err := os.Create(b.runner.configuration.SaveFilePath)
-	if err != nil {
-		return err
+func (b *nftBackend) save() error {
+	p := b.runner.configuration.SaveFilePath
+	if p == "" {
+		return nil
 	}
-	defer f.Close()
-
-	if _, _, err := b.runner.executor.executeWithStd(nil, f, "nft", "list", "set", "ip", b.table4Name, b.set4Name); err != nil {
+	return writeSaveFile(p, func(w io.Writer) error {
+		if _, _, err := b.runner.executor.executeWithStd(nil, w, "nft", "list", "set", "ip", b.table4Name, b.set4Name); err != nil {
+			return err
+		}
+		_, _, err := b.runner.executor.executeWithStd(nil, w, "nft", "list", "set", "ip6", b.table6Name, b.set6Name)
 		return err
-	}
-
-	if _, _, err := b.runner.executor.executeWithStd(nil, f, "nft", "list", "set", "ip6", b.table6Name, b.set6Name); err != nil {
-		return err
-	}
-
-	// Always ensure file is saved to disk. This should prevent loss of banned IPs on shutdown.
-	return f.Sync()
+	})
 }
 
 func (b *nftBackend) restoreSets() error {
+	if err := checkSaveFile(b.runner.configuration.SaveFilePath); err != nil {
+		return err
+	}
 	_, _, err := b.runner.executor.execute("nft", "-f", b.runner.configuration.SaveFilePath)
 
 	return err
@@ -321,7 +383,7 @@ func (b *nftBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 	if ipv6 {
 		t, tn, sn = "ip6", b.table6Name, b.set6Name
 	}
-	if s, ec, err := b.runner.executor.execute("nft", "add", "element", t, tn, sn, fmt.Sprintf("{ %s timeout %ds }", ip, ds)); err != nil {
+	if s, ec, err := b.runner.executor.execute("nft", "add", "element", t, tn, sn, fmt.Sprintf("{ %s timeout %ds }", b.runner.banTarget(ip, ipv6), ds)); err != nil {
 		if ec == 1 && strings.Contains(s, "exist") {
 			// This IP is already in the set. This is to be reworked when support for
 			// nft < v1.0.0 is dropped. However, since Ubuntu 20.04 only has v0.9.3,
@@ -336,7 +398,7 @@ func (b *nftBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 
 func (b *nftBackend) finalize() error {
 	if b.runner.configuration.SaveFilePath != "" {
-		if err := b.saveSets(); err != nil {
+		if err := b.save(); err != nil {
 			return fmt.Errorf(`failed to save sets to "%s": %w`, b.runner.configuration.SaveFilePath, err)
 		}
 	}
@@ -361,6 +423,10 @@ func (b *testBackend) initialize() error {
 
 func (b *testBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 	return b.banErr
+}
+
+func (b *testBackend) save() error {
+	return nil
 }
 
 func (b *testBackend) finalize() error {

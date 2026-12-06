@@ -42,7 +42,7 @@ func (r *rule) matchSimple(line string) (*match, error) {
 		return &match{
 			line:   line,
 			time:   time.Now(),
-			ip:     net.ParseIP(h),
+			ip:     ph,
 			ipv6:   ph.To4() == nil,
 			regexp: re,
 		}, nil

@@ -29,6 +29,10 @@ func (a *banAction) initialize(r *rule) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse duration parameter: %w", err)
 	}
+	if d < time.Second {
+		// Sub-second durations would be truncated to 0, which means "forever" for ipset.
+		return errors.New("invalid duration parameter: must be at least 1s")
+	}
 	a.duration = d
 
 	if len(r.Action) > 2 {

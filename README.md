@@ -29,6 +29,15 @@ If you find any bugs or want any features (without breaking the philosophy of mi
 - GNU Make 4.3 (optional)
 - pgrep (system tests only, optional)
 
+## Security considerations
+
+- **Spoofable sources.** Packets without a completed handshake (blocked SYNs in the kernel log, UDP, ...) carry attacker-chosen source addresses. A rule banning those addresses can be abused to get arbitrary hosts banned. Use the `ignore` option for hosts you depend on (gateway, DNS, monitoring, admin networks) and prefer rules based on completed sessions, e.g. failed logins. Loopback, link-local, multicast and the host's own addresses are always ignored by default.
+- **IPv6.** Single addresses are trivially rotated within a /64. Consider `ipv6Prefix = 64`.
+- **Capacity.** With the ipset backend, no more than `maxElements` addresses can be banned at once.
+- **Forwarded traffic.** By default only traffic to the host itself is blocked. Set `forward = true` to also block forwarded traffic (containers, NAT).
+- **Persistence.** Bans are saved at shutdown and every `saveInterval`. The save file must be owned by the gerberos user and not be writable by others. Use a directory only gerberos can write to (the example service file uses `StateDirectory`).
+- **Log lines** larger than 1 MiB are discarded, not scanned.
+
 ## Build
 
 `make build`

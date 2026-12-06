@@ -1,7 +1,6 @@
 package gerberos
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -270,16 +269,16 @@ func (r *rule) processScanner(name string, args ...string) (chan *match, error) 
 		wg.Add(len(rcs))
 		for _, rc := range rcs {
 			go func(rc io.ReadCloser) {
-				sc := bufio.NewScanner(rc)
-				sc.Buffer(make([]byte, 0, 64*1024), maxLogLineSize)
-				for sc.Scan() {
-					if m, err := r.match(sc.Text()); err == nil {
+				tooLong := func() {
+					log.Warn().Str("rule", r.name).Str("command", cmd.String()).Int("maxLineSize", maxLogLineSize).Msg("discarding oversized line")
+				}
+				if err := scanLines(rc, maxLogLineSize, func(line string) {
+					if m, err := r.match(line); err == nil {
 						c <- m
 					} else {
 						log.Debug().Str("rule", r.name).Err(err).Msg("failed to create match")
 					}
-				}
-				if err := sc.Err(); err != nil {
+				}, tooLong); err != nil {
 					log.Warn().Str("rule", r.name).Str("command", cmd.String()).Err(err).Msg("failed to scan command output")
 				}
 				wg.Done()
@@ -313,9 +312,14 @@ func (r *rule) worker(requeue bool) error {
 	}
 
 	for m := range c {
+		if r.runner.ignore.contains(m.ip) {
+			log.Debug().Str("rule", r.name).IPAddr("ip", m.ip).Msg("ignoring address")
+			continue
+		}
+
 		p := true
 		if r.occurrences != nil {
-			p = r.occurrences.add(m.ip)
+			p = r.occurrences.add(r.runner.networkIP(m.ip, m.ipv6))
 		}
 
 		if p {

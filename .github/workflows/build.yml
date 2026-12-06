@@ -7,16 +7,23 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
     - name: Set up Go
-      uses: actions/setup-go@v2
+      uses: actions/setup-go@v5
       with:
         go-version: 1.24
     - name: Install dependencies
       run: sudo apt-get install -y ipset iptables nftables
+    - name: Vulnerability check
+      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
     - name: Test
       run: go test -v --tags="system" -exec sudo ./...
