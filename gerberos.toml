@@ -6,7 +6,9 @@ backend = "ipset"
 # periodically (see saveInterval), and restored when
 # gerberos starts. Timeouts will be restored as saved.
 # The file is created with mode 0600 and must be a regular
-# file owned by the user running gerberos and not writable
+# file with a single hard link, owned by the user running
+# gerberos and not writable by others, located in a
+# directory that is also owned by that user and not writable
 # by others, otherwise it is not restored. If restoring
 # fails, the file is kept as "<saveFilePath>.failed".
 # When changing ipv6Prefix, delete the file.

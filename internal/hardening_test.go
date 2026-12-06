@@ -1,6 +1,7 @@
 package gerberos
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -187,5 +188,54 @@ func TestSaveFile(t *testing.T) {
 	b, _ = os.ReadFile(target)
 	if string(b) != "keep" {
 		t.Error("symlink target was modified")
+	}
+}
+
+func TestOpenSaveFile(t *testing.T) {
+	d := t.TempDir()
+	p := filepath.Join(d, "save")
+
+	// A missing file must report os.ErrNotExist, which the backends rely on.
+	if _, err := openSaveFile(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected os.ErrNotExist, got %v", err)
+	}
+
+	testNoError(t, writeSaveFile(p, func(w io.Writer) error { _, err := w.Write([]byte("data")); return err }))
+	f, err := openSaveFile(p)
+	testNoError(t, err)
+	b, err := io.ReadAll(f)
+	testNoError(t, err)
+	testNoError(t, f.Close())
+	if string(b) != "data" {
+		t.Error("unexpected content")
+	}
+
+	// Symlinks must not be followed.
+	l := filepath.Join(d, "link")
+	testNoError(t, os.Symlink(p, l))
+	if _, err := openSaveFile(l); err == nil {
+		t.Error("expected error for symlink")
+	}
+
+	// Files with multiple hard links must be rejected.
+	h := filepath.Join(d, "hard")
+	testNoError(t, os.Link(p, h))
+	if _, err := openSaveFile(p); err == nil {
+		t.Error("expected error for multiple hard links")
+	}
+	testNoError(t, os.Remove(h))
+
+	// A directory writable by group or others must be rejected, both when
+	// reading and when writing the save file.
+	wd := filepath.Join(d, "wd")
+	testNoError(t, os.Mkdir(wd, 0o700))
+	testNoError(t, os.Chmod(wd, 0o777))
+	wp := filepath.Join(wd, "save")
+	testNoError(t, os.WriteFile(wp, []byte("x"), 0o600))
+	if _, err := openSaveFile(wp); err == nil {
+		t.Error("expected error for group/world-writable directory")
+	}
+	if err := writeSaveFile(wp, func(w io.Writer) error { _, err := w.Write([]byte("y")); return err }); err == nil {
+		t.Error("expected error when writing into group/world-writable directory")
 	}
 }
