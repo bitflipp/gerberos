@@ -153,9 +153,15 @@ func TestSaveFile(t *testing.T) {
 	d := t.TempDir()
 	p := filepath.Join(d, "save")
 
-	testError(t, checkSaveFile(p)) // missing
+	if _, err := openSaveFile(p); err == nil {
+		t.Error("expected error for missing file")
+	}
 	testNoError(t, writeSaveFile(p, func(w io.Writer) error { _, err := w.Write([]byte("data")); return err }))
-	testNoError(t, checkSaveFile(p))
+	f, err := openSaveFile(p)
+	testNoError(t, err)
+	if f != nil {
+		f.Close()
+	}
 	fi, err := os.Stat(p)
 	testNoError(t, err)
 	if fi.Mode().Perm() != 0o600 {
@@ -176,14 +182,18 @@ func TestSaveFile(t *testing.T) {
 	}
 
 	testNoError(t, os.Chmod(p, 0o666))
-	testError(t, checkSaveFile(p))
+	if _, err := openSaveFile(p); err == nil {
+		t.Error("expected error for group/world-writable file")
+	}
 
 	// Symlinks are rejected and replaced, not followed.
 	target := filepath.Join(d, "target")
 	testNoError(t, os.WriteFile(target, []byte("keep"), 0o600))
 	l := filepath.Join(d, "link")
 	testNoError(t, os.Symlink(target, l))
-	testError(t, checkSaveFile(l))
+	if _, err := openSaveFile(l); err == nil {
+		t.Error("expected error for symlink")
+	}
 	testNoError(t, writeSaveFile(l, func(w io.Writer) error { _, err := w.Write([]byte("new")); return err }))
 	b, _ = os.ReadFile(target)
 	if string(b) != "keep" {

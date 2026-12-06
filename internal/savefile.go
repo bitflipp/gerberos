@@ -51,15 +51,6 @@ func checkSaveFileDir(path string) error {
 	return nil
 }
 
-// checkSaveFile makes sure the file to be restored passes checkSaveFileInfo.
-func checkSaveFile(path string) error {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	return checkSaveFileInfo(path, fi)
-}
-
 // openSaveFile opens the save file for reading without following a symlink
 // planted at path and verifies the opened file itself, so that the checks
 // cannot be bypassed by replacing the file after they were performed.
