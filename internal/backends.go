@@ -328,7 +328,7 @@ func (b *nftBackend) ban(ip net.IP, ipv6 bool, d time.Duration) error {
 			// this is needed.
 			return nil
 		}
-		return fmt.Errorf(`failed to add element to set "%s": %s`, b.set6Name, s)
+		return fmt.Errorf(`failed to add element to set "%s": %s`, sn, s)
 	}
 
 	return nil

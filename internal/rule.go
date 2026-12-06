@@ -199,6 +199,9 @@ func (r *rule) initializeOccurrences() error {
 	if err != nil {
 		return fmt.Errorf("failed to parse interval parameter: %s", err)
 	}
+	if i <= 0 {
+		return errors.New("invalid interval parameter: must be positive")
+	}
 
 	r.occurrences = newOccurrences(i, c)
 
