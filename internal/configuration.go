@@ -13,7 +13,23 @@ type Configuration struct {
 	Backend      string
 	SaveFilePath string
 	LogLevel     string
-	Rules        map[string]*rule
+
+	// Addresses (IPs or CIDRs) that are never acted upon.
+	Ignore []string
+	// Disables the default ignore list (loopback, link-local, multicast,
+	// unspecified and the host's own addresses).
+	NoDefaultIgnore bool
+	// Maximum number of elements in the ipset sets (ipset backend only).
+	MaxElements int
+	// IPv6 addresses are banned as /IPv6Prefix networks. Default: 128.
+	IPv6Prefix int
+	// Also block forwarded traffic (e.g. containers), not only INPUT.
+	Forward bool
+	// Interval at which the ban lists are saved to SaveFilePath, in addition
+	// to saving at shutdown. Default: "5m". "0s" disables it.
+	SaveInterval string
+
+	Rules map[string]*rule
 }
 
 func (c *Configuration) ReadFile(path string) error {

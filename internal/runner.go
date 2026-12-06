@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,11 +22,82 @@ type Runner struct {
 	executor           executor
 	stop               context.CancelFunc
 	stopped            context.Context
+	ignore             *ignoreList
+	maxElements        int
+	ipv6Prefix         int
+	saveInterval       time.Duration
+	saveMutex          sync.Mutex
+}
+
+const (
+	defaultMaxElements  = 262144
+	defaultSaveInterval = 5 * time.Minute
+)
+
+func (rn *Runner) initializeOptions() error {
+	c := rn.configuration
+
+	il, err := newIgnoreList(c.Ignore, !c.NoDefaultIgnore)
+	if err != nil {
+		return err
+	}
+	rn.ignore = il
+
+	rn.maxElements = defaultMaxElements
+	if c.MaxElements < 0 {
+		return errors.New("maxElements must not be negative")
+	}
+	if c.MaxElements > 0 {
+		rn.maxElements = c.MaxElements
+	}
+
+	rn.ipv6Prefix = 128
+	if c.IPv6Prefix != 0 {
+		if c.IPv6Prefix < 16 || c.IPv6Prefix > 128 {
+			return errors.New("ipv6Prefix must be between 16 and 128")
+		}
+		rn.ipv6Prefix = c.IPv6Prefix
+	}
+
+	rn.saveInterval = defaultSaveInterval
+	if c.SaveInterval != "" {
+		d, err := time.ParseDuration(c.SaveInterval)
+		if err != nil {
+			return fmt.Errorf("failed to parse saveInterval: %w", err)
+		}
+		if d < 0 {
+			return errors.New("saveInterval must not be negative")
+		}
+		rn.saveInterval = d
+	}
+
+	return nil
+}
+
+// networkIP maps an address to the address that identifies it for counting
+// and banning purposes (the network prefix for IPv6 if configured).
+func (rn *Runner) networkIP(ip net.IP, ipv6 bool) net.IP {
+	if ipv6 && rn.ipv6Prefix < 128 {
+		return ip.Mask(net.CIDRMask(rn.ipv6Prefix, 128))
+	}
+	return ip
+}
+
+// banTarget returns the set element to add for the given address.
+func (rn *Runner) banTarget(ip net.IP, ipv6 bool) string {
+	if ipv6 && rn.ipv6Prefix < 128 {
+		return fmt.Sprintf("%s/%d", rn.networkIP(ip, ipv6), rn.ipv6Prefix)
+	}
+	return ip.String()
 }
 
 func (rn *Runner) Initialize() error {
 	if rn.configuration == nil {
 		return errors.New("configuration has not been set")
+	}
+
+	if err := rn.initializeOptions(); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
 	}
 
 	// Backend
@@ -56,6 +129,8 @@ func (rn *Runner) Initialize() error {
 }
 
 func (rn *Runner) Finalize() error {
+	rn.saveMutex.Lock()
+	defer rn.saveMutex.Unlock()
 	if err := rn.backend.finalize(); err != nil {
 		return fmt.Errorf("failed to finalize backend: %w", err)
 	}
@@ -95,11 +170,38 @@ func (rn *Runner) Run(requeueWorkers bool) {
 		}
 	}()
 
+	if rn.saveInterval > 0 && rn.configuration.SaveFilePath != "" {
+		go rn.periodicSave()
+	}
+
 	select {
 	case <-rn.stopped.Done():
 	case s := <-signalChan:
 		log.Info().Str("signal", s.String()).Msg("received signal")
 		rn.stop()
+	}
+}
+
+// periodicSave regularly persists the bans, so that they survive crashes and
+// power losses, not only graceful shutdowns.
+func (rn *Runner) periodicSave() {
+	t := time.NewTicker(rn.saveInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-rn.stopped.Done():
+			return
+		case <-t.C:
+			rn.saveMutex.Lock()
+			select {
+			case <-rn.stopped.Done():
+			default:
+				if err := rn.backend.save(); err != nil {
+					log.Warn().Err(err).Msg("failed to save bans periodically")
+				}
+			}
+			rn.saveMutex.Unlock()
+		}
 	}
 }
 
@@ -112,5 +214,7 @@ func NewRunner(c *Configuration) *Runner {
 		executor:           &defaultExecutor{},
 		stop:               cancel,
 		stopped:            ctx,
+		maxElements:        defaultMaxElements,
+		ipv6Prefix:         128,
 	}
 }

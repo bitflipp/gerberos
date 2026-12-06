@@ -7,10 +7,32 @@ Type=simple
 Restart=always
 RestartSec=5
 User=gerberos
+# Needed to read the journal. Add further groups (e.g. adm) to read log files.
+SupplementaryGroups=systemd-journal
 WorkingDirectory=/home/gerberos
-ExecStart=/home/gerberos/gerberos
+ExecStart=/home/gerberos/gerberos -c /home/gerberos/gerberos.toml
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+# Use saveFilePath = "/var/lib/gerberos/gerberos.save"
+StateDirectory=gerberos
+StateDirectoryMode=0700
+# CAP_NET_RAW is required by iptables/ip6tables.
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
 AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

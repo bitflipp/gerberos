@@ -53,14 +53,16 @@ func TestRunnerBackendInitializeFaulty(t *testing.T) {
 	fi("ipset", "", 1, exec.ErrNotFound, "iptables", "-L")
 	fi("ipset", "", 1, errFault, "iptables", "-L")
 	fi("ipset", "", 1, exec.ErrNotFound, "ip6tables", "-L")
-	fi("ipset", "", 1, errFault, "ipset", "create", s4, "hash:ip", "timeout", "0")
-	fi("ipset", "", 1, errFault, "ipset", "create", s6, "hash:ip", "family", "inet6", "timeout", "0")
+	fi("ipset", "", 1, errFault, "ipset", "create", s4, "hash:ip", "timeout", "0", "maxelem", "262144")
+	fi("ipset", "", 1, errFault, "ipset", "create", s6, "hash:ip", "family", "inet6", "timeout", "0", "maxelem", "262144")
 	fi("ipset", "", 1, errFault, "ip6tables", "-L")
 	fi("ipset", "", 3, errFault, "iptables", "-D", c, "-j", "DROP", "-m", "set", "--match-set", s4, "src")
 	fi("ipset", "", 3, errFault, "iptables", "-D", "INPUT", "-j", c)
+	fi("ipset", "", 3, errFault, "iptables", "-D", "FORWARD", "-j", c)
 	fi("ipset", "", 3, errFault, "iptables", "-X", c)
 	fi("ipset", "", 3, errFault, "ip6tables", "-D", c, "-j", "DROP", "-m", "set", "--match-set", s6, "src")
 	fi("ipset", "", 3, errFault, "ip6tables", "-D", "INPUT", "-j", c)
+	fi("ipset", "", 3, errFault, "ip6tables", "-D", "FORWARD", "-j", c)
 	fi("ipset", "", 3, errFault, "ip6tables", "-X", c)
 	fi("ipset", "", 2, errFault, "ipset", "destroy", s4)
 	fi("ipset", "", 2, errFault, "ipset", "destroy", s6)
@@ -91,7 +93,7 @@ func TestRunnerBackendFinalizeFaulty(t *testing.T) {
 		f, err := os.CreateTemp("", "gerberos-")
 		testNoError(t, err)
 		tn := f.Name()
-		defer testNoError(t, os.Remove(tn))
+		defer os.Remove(tn)
 		rn, err := newTestRunner()
 		testNoError(t, err)
 		rn.configuration.Backend = b
@@ -102,7 +104,7 @@ func TestRunnerBackendFinalizeFaulty(t *testing.T) {
 	}
 
 	t4, s4, t6, s6 := "gerberos4", "set4", "gerberos6", "set6"
-	ff("ipset", "", 1, errFault, "ipset", "save")
+	ff("ipset", "", 1, errFault, "ipset", "save", "gerberos4")
 	ff("nft", "", 1, errFault, "nft", "delete", "table", "ip", t4)
 	ff("nft", "", 1, errFault, "nft", "delete", "table", "ip6", t6)
 	ff("nft", "", 1, errFault, "nft", "list", "set", "ip", t4, s4)
@@ -160,7 +162,7 @@ func TestRunnerPersistence(t *testing.T) {
 		f, err := os.CreateTemp("", "gerberos-")
 		testNoError(t, err)
 		tn := f.Name()
-		defer testNoError(t, os.Remove(tn))
+		defer os.Remove(tn)
 		{
 			rn, err := newTestRunner()
 			testNoError(t, err)
@@ -213,7 +215,8 @@ func TestRunnerIpsetBackendRestoreFaulty(t *testing.T) {
 	f, err := os.CreateTemp("", "gerberos-")
 	testNoError(t, err)
 	tn := f.Name()
-	defer testNoError(t, os.Remove(tn))
+	defer os.Remove(tn)
+	defer os.Remove(tn + ".failed")
 	{
 		rn, err := newTestRunner()
 		testNoError(t, err)
@@ -229,7 +232,7 @@ func TestRunnerIpsetBackendRestoreFaulty(t *testing.T) {
 		rn.configuration.SaveFilePath = tn
 		rn.executor = newTestFaultyExecutor("", 1, errFault, "ipset", "restore")
 		testNoError(t, rn.Initialize())
-		rn.executor = newTestFaultyExecutor("", 1, errFault, "ipset", "create", "gerberos4", "hash:ip", "timeout", "0")
+		rn.executor = newTestFaultyExecutor("", 1, errFault, "ipset", "create", "gerberos4", "hash:ip", "timeout", "0", "maxelem", "262144")
 		testError(t, rn.Initialize())
 	}
 }

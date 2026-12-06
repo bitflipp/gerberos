@@ -1,12 +1,52 @@
 # Backend to use, choice of ["ipset", "nft"].
 backend = "ipset"
 
-# If non-empty, ipsets will be saved when gerberos
+# If non-empty, bans will be saved when gerberos
 # is terminated (unless killed by SIGKILL) and
-# restored when gerberos starts. Timeouts will
-# be restored as saved.
+# periodically (see saveInterval), and restored when
+# gerberos starts. Timeouts will be restored as saved.
+# The file is created with mode 0600 and must be a regular
+# file owned by the user running gerberos and not writable
+# by others, otherwise it is not restored. If restoring
+# fails, the file is kept as "<saveFilePath>.failed".
+# When changing ipv6Prefix, delete the file.
 # Default: ""
-#saveFilePath = "./gerberos.save"
+#saveFilePath = "/var/lib/gerberos/gerberos.save"
+
+# Interval at which bans are saved to saveFilePath in
+# addition to saving at termination, so that they
+# survive crashes. "0s" disables periodic saving.
+# Default: "5m"
+#saveInterval = "5m"
+
+# Addresses and networks that are never acted upon.
+# Rules that match spoofable traffic (e.g. blocked SYN
+# packets in the kernel log) can otherwise be abused to
+# get arbitrary addresses banned, like your gateway.
+# In addition, loopback, link-local, multicast, unspecified
+# and all addresses of this host are always ignored unless
+# noDefaultIgnore is set.
+# Default: []
+#ignore = ["192.0.2.1", "10.0.0.0/8", "2001:db8::/32"]
+#noDefaultIgnore = false
+
+# Maximum number of banned addresses per set (ipset
+# backend only). Once full, further bans fail.
+# Default: 262144
+#maxElements = 262144
+
+# IPv6 addresses are banned (and their occurrences
+# counted) as networks of this prefix length. A single
+# host usually controls at least a /64, so banning
+# single /128 addresses is easily evaded.
+# Choice of 16-128.
+# Default: 128
+#ipv6Prefix = 64
+
+# Also block forwarded traffic (e.g. to containers),
+# not only traffic to this host.
+# Default: false
+#forward = false
 
 # Log level, choice of ["debug", "info", "warn", "error"].
 # Default: "info"
@@ -28,7 +68,7 @@ logLevel = "info"
     # {1,6}[0-9A-Fa-f]{0,4}::?[0-9A-Fa-f]{0,4})\]?
     regexp = ['\[UFW BLOCK\].*?MAC= SRC=%ip%.*?DPT=\d+.*SYN']
     # Required. Available actions are
-    # - ["ban", "<value parsable by time.ParseDuration>"]
+    # - ["ban", "<value parsable by time.ParseDuration, at least 1s>"]
     # - ["log", "<simple|extended>"]
     action = ["ban", "3h"]
     # Optional. In this case, the action will be
