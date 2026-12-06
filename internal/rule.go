@@ -146,6 +146,9 @@ func (r *rule) initializeAggregate() error {
 	if err != nil {
 		return fmt.Errorf("failed to parse interval parameter: %s", err)
 	}
+	if i <= 0 {
+		return errors.New("invalid interval parameter: must be positive")
+	}
 
 	if len(r.Aggregate) < 2 {
 		return errors.New("missing regexp")
