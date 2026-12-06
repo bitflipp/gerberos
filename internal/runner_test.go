@@ -90,7 +90,7 @@ func TestRunnerBackendInitializeFaulty(t *testing.T) {
 
 func TestRunnerBackendFinalizeFaulty(t *testing.T) {
 	ff := func(b string, o string, ec int, ferr error, n string, args ...string) {
-		f, err := os.CreateTemp("", "gerberos-")
+		f, err := os.CreateTemp(t.TempDir(), "gerberos-")
 		testNoError(t, err)
 		tn := f.Name()
 		defer os.Remove(tn)
@@ -159,7 +159,7 @@ func TestRunnerPerformAction(t *testing.T) {
 
 func TestRunnerPersistence(t *testing.T) {
 	p := func(b string) {
-		f, err := os.CreateTemp("", "gerberos-")
+		f, err := os.CreateTemp(t.TempDir(), "gerberos-")
 		testNoError(t, err)
 		tn := f.Name()
 		defer os.Remove(tn)
@@ -212,7 +212,7 @@ func TestRunnerBanFaulty(t *testing.T) {
 }
 
 func TestRunnerIpsetBackendRestoreFaulty(t *testing.T) {
-	f, err := os.CreateTemp("", "gerberos-")
+	f, err := os.CreateTemp(t.TempDir(), "gerberos-")
 	testNoError(t, err)
 	tn := f.Name()
 	defer os.Remove(tn)
