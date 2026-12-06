@@ -59,21 +59,59 @@ func (b *ipsetBackend) destroyIpsets() error {
 	return nil
 }
 
-func (b *ipsetBackend) createIpsets() error {
-	maxelem := fmt.Sprint(b.runner.maxElements)
+func (b *ipsetBackend) createIpset4() error {
 	time.Sleep(250 * time.Millisecond) // Workaround for potential kernel lock problems
-	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset4Name, "hash:ip", "timeout", "0", "maxelem", maxelem); ec != 0 {
+	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset4Name, "hash:ip", "timeout", "0", "maxelem", fmt.Sprint(b.runner.maxElements)); ec != 0 {
 		return fmt.Errorf(`failed to create ipset "%s": %s`, b.ipset4Name, s)
 	}
+	return nil
+}
+
+func (b *ipsetBackend) createIpset6() error {
 	time.Sleep(250 * time.Millisecond) // Workaround for potential kernel lock problems
 	t := "hash:ip"
 	if b.runner.ipv6Prefix < 128 {
 		t = "hash:net"
 	}
-	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset6Name, t, "family", "inet6", "timeout", "0", "maxelem", maxelem); ec != 0 {
+	if s, ec, _ := b.runner.executor.execute("ipset", "create", b.ipset6Name, t, "family", "inet6", "timeout", "0", "maxelem", fmt.Sprint(b.runner.maxElements)); ec != 0 {
 		return fmt.Errorf(`failed to create ipset "%s": %s`, b.ipset6Name, s)
 	}
+	return nil
+}
 
+func (b *ipsetBackend) createIpsets() error {
+	if err := b.createIpset4(); err != nil {
+		return err
+	}
+	return b.createIpset6()
+}
+
+// createMissingIpsets creates the sets that are absent, e.g. because the
+// restored save file was empty or did not contain them.
+func (b *ipsetBackend) createMissingIpsets() error {
+	s, _, err := b.runner.executor.execute("ipset", "list", "-n")
+	if err != nil {
+		return fmt.Errorf("failed to list ipsets: %s", s)
+	}
+	names := strings.Fields(s)
+	has := func(n string) bool {
+		for _, x := range names {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(b.ipset4Name) {
+		if err := b.createIpset4(); err != nil {
+			return err
+		}
+	}
+	if !has(b.ipset6Name) {
+		if err := b.createIpset6(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -184,6 +222,9 @@ func (b *ipsetBackend) initialize() error {
 			log.Info().Str("saveFilePath", p).Msg("restored ipsets")
 			if err := os.Remove(p); err != nil {
 				log.Warn().Err(err).Msg("failed to delete save file")
+			}
+			if err := b.createMissingIpsets(); err != nil {
+				return fmt.Errorf("failed to create ipsets: %w", err)
 			}
 		}
 	} else {
