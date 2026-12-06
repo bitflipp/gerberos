@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	ipMagicText = "%ip%"
-	idMagicText = "%id%"
+	ipMagicText    = "%ip%"
+	idMagicText    = "%id%"
+	maxLogLineSize = 1024 * 1024
 )
 
 var (
@@ -145,6 +146,9 @@ func (r *rule) initializeAggregate() error {
 	if err != nil {
 		return fmt.Errorf("failed to parse interval parameter: %s", err)
 	}
+	if i <= 0 {
+		return errors.New("invalid interval parameter: must be positive")
+	}
 
 	if len(r.Aggregate) < 2 {
 		return errors.New("missing regexp")
@@ -167,7 +171,7 @@ func (r *rule) initializeAggregate() error {
 		res = append(res, re)
 	}
 
-	r.aggregate = newAggregate(i, res)
+	r.aggregate = newAggregate(i, res, r.runner.stopped.Done())
 
 	return nil
 }
@@ -194,6 +198,9 @@ func (r *rule) initializeOccurrences() error {
 	i, err := time.ParseDuration(r.Occurrences[1])
 	if err != nil {
 		return fmt.Errorf("failed to parse interval parameter: %s", err)
+	}
+	if i <= 0 {
+		return errors.New("invalid interval parameter: must be positive")
 	}
 
 	r.occurrences = newOccurrences(i, c)
@@ -228,8 +235,6 @@ func (r *rule) initialize(rn *Runner) error {
 }
 
 func (r *rule) processScanner(name string, args ...string) (chan *match, error) {
-	stop := make(chan bool, 1)
-
 	cmd := exec.Command(name, args...)
 	o, err := cmd.StdoutPipe()
 	if err != nil {
@@ -239,6 +244,8 @@ func (r *rule) processScanner(name string, args ...string) (chan *match, error) 
 	if err != nil {
 		return nil, err
 	}
+	rcs := []io.ReadCloser{o, e}
+	stop := make(chan bool, len(rcs))
 
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -257,7 +264,6 @@ func (r *rule) processScanner(name string, args ...string) (chan *match, error) 
 		}
 	}()
 
-	rcs := []io.ReadCloser{o, e}
 	c := make(chan *match, len(rcs))
 	go func() {
 		wg := &sync.WaitGroup{}
@@ -265,6 +271,7 @@ func (r *rule) processScanner(name string, args ...string) (chan *match, error) 
 		for _, rc := range rcs {
 			go func(rc io.ReadCloser) {
 				sc := bufio.NewScanner(rc)
+				sc.Buffer(make([]byte, 0, 64*1024), maxLogLineSize)
 				for sc.Scan() {
 					if m, err := r.match(sc.Text()); err == nil {
 						c <- m
