@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="gerberos icon option 4: minimal three-head mark with gopher center">
+  <g transform="translate(160 302) rotate(-24)">
+    <path d="M-34 -36 L-44 -76 L-6 -56 Z" fill="#243646"/>
+    <path d="M34 -36 L44 -76 L6 -56 Z" fill="#243646"/>
+    <circle r="58" fill="#2E4756"/>
+  </g>
+  <g transform="translate(352 302) rotate(24)">
+    <path d="M-34 -36 L-44 -76 L-6 -56 Z" fill="#243646"/>
+    <path d="M34 -36 L44 -76 L6 -56 Z" fill="#243646"/>
+    <circle r="58" fill="#2E4756"/>
+  </g>
+  <g transform="translate(256 268)">
+    <path d="M-34 -36 L-44 -76 L-6 -56 Z" fill="#0083AD"/>
+    <path d="M34 -36 L44 -76 L6 -56 Z" fill="#0083AD"/>
+    <circle r="62" fill="#00ADD8"/>
+    <circle cx="-22" cy="-8" r="12" fill="#FFFFFF"/>
+    <circle cx="22" cy="-8" r="12" fill="#FFFFFF"/>
+    <circle cx="-19" cy="-5" r="5" fill="#101820"/>
+    <circle cx="25" cy="-5" r="5" fill="#101820"/>
+    <ellipse cx="0" cy="24" rx="24" ry="16" fill="#BFEEFB"/>
+    <ellipse cx="0" cy="16" rx="8" ry="6" fill="#101820"/>
+    <rect x="-13" y="30" width="26" height="20" rx="4" fill="#FFFFFF"/>
+    <line x1="0" y1="30" x2="0" y2="50" stroke="#C9D6DD" stroke-width="3"/>
+  </g>
+</svg>

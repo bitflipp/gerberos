@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="gerberos icon option 2: circular badge with three dog heads and a gopher center">
+  <defs>
+    <g id="doghead">
+      <path d="M-38 -34 L-46 -72 L-8 -52 Z" fill="#101820"/>
+      <path d="M38 -34 L46 -72 L8 -52 Z" fill="#101820"/>
+      <circle cx="0" cy="0" r="52" fill="#2E4756"/>
+      <circle cx="-19" cy="-8" r="8" fill="#FFFFFF"/>
+      <circle cx="19" cy="-8" r="8" fill="#FFFFFF"/>
+      <circle cx="-17" cy="-6" r="3.5" fill="#101820"/>
+      <circle cx="21" cy="-6" r="3.5" fill="#101820"/>
+      <ellipse cx="0" cy="22" rx="22" ry="15" fill="#3D5A6E"/>
+      <ellipse cx="0" cy="14" rx="9" ry="6" fill="#101820"/>
+    </g>
+  </defs>
+  <circle cx="256" cy="256" r="244" fill="#1F2A36"/>
+  <circle cx="256" cy="256" r="224" fill="none" stroke="#00ADD8" stroke-width="10"/>
+  <use href="#doghead" transform="translate(256 150)"/>
+  <use href="#doghead" transform="translate(158 330)"/>
+  <use href="#doghead" transform="translate(354 330)"/>
+  <g transform="translate(256 268)">
+    <circle cx="-24" cy="-52" r="13" fill="#00ADD8"/>
+    <circle cx="24" cy="-52" r="13" fill="#00ADD8"/>
+    <circle r="56" fill="#00ADD8"/>
+    <circle cx="-20" cy="-8" r="11" fill="#FFFFFF"/>
+    <circle cx="20" cy="-8" r="11" fill="#FFFFFF"/>
+    <circle cx="-18" cy="-5" r="5" fill="#101820"/>
+    <circle cx="22" cy="-5" r="5" fill="#101820"/>
+    <ellipse cx="0" cy="22" rx="22" ry="15" fill="#BFEEFB"/>
+    <ellipse cx="0" cy="15" rx="7" ry="5" fill="#101820"/>
+    <rect x="-12" y="28" width="24" height="18" rx="4" fill="#FFFFFF"/>
+  </g>
+</svg>
