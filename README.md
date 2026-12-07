@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/option-2-guardian-badge.svg" alt="gerberos" width="256" height="256">
+  <img src="assets/icons/gerberos.svg" alt="gerberos" width="256" height="256">
 </p>
 
 # gerberos
