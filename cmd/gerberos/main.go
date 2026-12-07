@@ -1,7 +1,10 @@
 package main
 
 import (
-	"flag"
+	"errors"
+	"fmt"
+	"io"
+	"os"
 	"runtime/debug"
 
 	gerberos "github.com/bitflipp/gerberos/internal"
@@ -13,68 +16,138 @@ var (
 	version = "unknown version"
 )
 
-func logVersionAndBuildInfo() {
-	ev := log.Info().Str("version", version)
+// Exit codes
+const (
+	exitOK       = 0
+	exitNotFound = 1
+	exitUsage    = 2
+	exitBackend  = 3
+)
 
+// exitError carries the exit code of a failed command.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string {
+	return e.err.Error()
+}
+
+func (e *exitError) Unwrap() error {
+	return e.err
+}
+
+func usageError(format string, a ...any) error {
+	return &exitError{exitUsage, fmt.Errorf(format, a...)}
+}
+
+// exitCode maps errors to exit codes.
+func exitCode(err error) int {
+	var ee *exitError
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.As(err, &ee):
+		return ee.code
+	case errors.Is(err, gerberos.ErrNotBanned):
+		return exitNotFound
+	case errors.Is(err, gerberos.ErrBackend):
+		return exitBackend
+	default:
+		return exitUsage
+	}
+}
+
+type buildInfo struct {
+	goVersion string
+	revision  string
+	modified  bool
+}
+
+func readBuildInfo() buildInfo {
+	i := buildInfo{}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
-		ev.Msg("no build info found")
-		return
+		return i
 	}
-
-	ev = ev.Str("goVersion", bi.GoVersion)
+	i.goVersion = bi.GoVersion
 	for _, s := range bi.Settings {
 		switch s.Key {
 		case "vcs.revision":
-			l := 7
-			if len(s.Value) > 7 {
-				s.Value = s.Value[:l]
+			i.revision = s.Value
+			if len(i.revision) > 7 {
+				i.revision = i.revision[:7]
 			}
-			ev = ev.Str("revision", s.Value)
 		case "vcs.modified":
-			ev = ev.Bool("sourceFilesModified", s.Value == "true")
+			i.modified = s.Value == "true"
 		}
 	}
+	return i
+}
 
+func logVersionAndBuildInfo() {
+	ev := log.Info().Str("version", version)
+	bi := readBuildInfo()
+	if bi.goVersion == "" {
+		ev.Msg("no build info found")
+		return
+	}
+	ev = ev.Str("goVersion", bi.goVersion)
+	if bi.revision != "" {
+		ev = ev.Str("revision", bi.revision).Bool("sourceFilesModified", bi.modified)
+	}
 	ev.Msg("")
 }
 
-func setGlobalLogLevel(c *gerberos.Configuration) {
-	switch c.LogLevel {
-	case "debug":
-		zerolog.SetGlobalLevel(zerolog.DebugLevel)
-	case "info":
-		zerolog.SetGlobalLevel(zerolog.InfoLevel)
-	case "warn":
-		zerolog.SetGlobalLevel(zerolog.WarnLevel)
-	case "error":
-		zerolog.SetGlobalLevel(zerolog.ErrorLevel)
-	default:
-		log.Warn().Str("logLevel", c.LogLevel).Msg("unknown log level, defaulting to info")
-		zerolog.SetGlobalLevel(zerolog.InfoLevel)
+func printVersion(w io.Writer) {
+	bi := readBuildInfo()
+	fmt.Fprintf(w, "gerberos %s", version)
+	if bi.goVersion != "" {
+		fmt.Fprintf(w, " (%s", bi.goVersion)
+		if bi.revision != "" {
+			fmt.Fprintf(w, ", revision %s", bi.revision)
+			if bi.modified {
+				fmt.Fprint(w, ", modified")
+			}
+		}
+		fmt.Fprint(w, ")")
 	}
+	fmt.Fprintln(w)
+}
+
+func parseLogLevel(l string) (zerolog.Level, bool) {
+	switch l {
+	case "debug":
+		return zerolog.DebugLevel, true
+	case "info":
+		return zerolog.InfoLevel, true
+	case "warn":
+		return zerolog.WarnLevel, true
+	case "error":
+		return zerolog.ErrorLevel, true
+	}
+	return zerolog.InfoLevel, false
+}
+
+// setGlobalLogLevel applies the log level given on the command line or, if
+// empty, the one of the configuration or, if empty, def.
+func setGlobalLogLevel(flagLevel string, c *gerberos.Configuration, def zerolog.Level) {
+	l := flagLevel
+	if l == "" && c != nil {
+		l = c.LogLevel
+	}
+	if l == "" {
+		zerolog.SetGlobalLevel(def)
+		return
+	}
+	lv, ok := parseLogLevel(l)
+	if !ok {
+		log.Warn().Str("logLevel", l).Msg("unknown log level, defaulting to info")
+	}
+	zerolog.SetGlobalLevel(lv)
 }
 
 func main() {
-	cfp := flag.String("c", "./gerberos.toml", "Path to TOML configuration file")
-	flag.Parse()
-
-	c := &gerberos.Configuration{}
-	if err := c.ReadFile(*cfp); err != nil {
-		log.Fatal().Err(err).Msg("failed to read configuration file")
-	}
-
-	setGlobalLogLevel(c)
-	logVersionAndBuildInfo()
-
-	rn := gerberos.NewRunner(c)
-	if err := rn.Initialize(); err != nil {
-		log.Fatal().Err(err).Msg("failed to initialize runner")
-	}
-	defer func() {
-		if err := rn.Finalize(); err != nil {
-			log.Fatal().Err(err).Msg("failed to finalize runner")
-		}
-	}()
-	rn.Run(true)
+	os.Exit(exitCode(newCLI(os.Stdin, os.Stdout, os.Stderr).run(os.Args[1:])))
 }

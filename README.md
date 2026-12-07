@@ -38,6 +38,41 @@ If you find any bugs or want any features (without breaking the philosophy of mi
 - **Persistence.** Bans are saved at shutdown and every `saveInterval`. The save file must be a regular file with a single hard link, owned by the gerberos user and not writable by others, stored in a directory that is also owned by the gerberos user and not writable by others. Use a directory only gerberos can write to (the example service file uses `StateDirectory`).
 - **Log lines** larger than 1 MiB are discarded, not scanned.
 
+## Usage
+
+```
+gerberos [global flags] [command] [arguments]
+
+Commands:
+  run                   Run the daemon (default if no command is given)
+  check                 Validate the configuration and exit
+  test RULE [FILE|-]    Feed lines through a rule and print the matches
+  list                  List the current bans
+  ban ADDR DURATION     Ban an IP address
+  unban ADDR...         Remove bans of IP addresses or networks
+  flush                 Remove all bans
+  save                  Write the bans in save file format to stdout
+  version               Print version information
+
+Global flags (also accepted after the command):
+  -c, --config PATH     Configuration file (default ./gerberos.toml, env GERBEROS_CONFIG)
+  -l, --log-level LVL   Override logLevel of the configuration (debug, info, warn, error)
+      --version         Print version information and exit
+  -h, --help            Print help, "gerberos COMMAND -h" for help on a command
+```
+
+`gerberos -c gerberos.toml` keeps working as before and runs the daemon.
+
+- `run --dry-run` neither touches the backend nor performs actions, but logs every match (like `["log", "extended"]`). No privileges are needed.
+- `check` validates the configuration including all rules without touching the backend or starting sources. It is suitable for `ExecStartPre=` and CI.
+- `test` helps writing regexps: it applies a rule's regexps, the ignore list and the occurrences to lines read from a file, from stdin (`-`) or, if omitted, from the rule's source until interrupted. Matches go to stdout (`--json` for one object per match), a summary goes to stderr. `--regexp` tries an expression without editing the configuration, `--no-occurrences` disables the occurrences option. Note that lines are timestamped when read, so occurrences of an old log are counted as if they happened right now.
+  ```
+  journalctl -u sshd -n 5000 | gerberos test sshd -
+  ```
+- `list`, `ban`, `unban`, `flush` and `save` operate directly on the sets of a running gerberos, there is no IPC. They need the same privileges as the daemon (`CAP_NET_ADMIN`) and use the backend, `ipv6Prefix` and `ignore` options of the configuration. `ban` refuses addresses on the ignore list unless `--force` is given. `flush` asks for confirmation, `-y` skips it and is required if stdin is not a terminal.
+
+Exit codes: 0 success (`test`: at least one match), 1 nothing found (`test`: no match, `unban`: address not banned), 2 usage error or invalid configuration, 3 backend error.
+
 ## Build
 
 `make build`

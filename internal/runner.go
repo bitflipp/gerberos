@@ -27,6 +27,7 @@ type Runner struct {
 	ipv6Prefix         int
 	saveInterval       time.Duration
 	saveMutex          sync.Mutex
+	dryRun             bool
 }
 
 const (
@@ -93,39 +94,42 @@ func (rn *Runner) banTarget(ip net.IP, ipv6 bool) string {
 
 func (rn *Runner) Initialize() error {
 	if rn.configuration == nil {
-		return errors.New("configuration has not been set")
+		return fmt.Errorf("%w: configuration has not been set", ErrConfiguration)
 	}
 
 	if err := rn.initializeOptions(); err != nil {
-		return fmt.Errorf("invalid configuration: %w", err)
+		return fmt.Errorf("%w: %s", ErrConfiguration, err)
 	}
 
 	// Backend
-	switch rn.configuration.Backend {
-	case "":
-		return errors.New("missing configuration value for backend")
-	case "ipset":
-		rn.backend = &ipsetBackend{runner: rn}
-	case "nft":
-		rn.backend = &nftBackend{runner: rn}
-	case "test":
-		rn.backend = &testBackend{runner: rn}
-	default:
-		return fmt.Errorf("unknown backend: %s", rn.configuration.Backend)
+	if err := rn.newBackend(); err != nil {
+		return fmt.Errorf("%w: %s", ErrConfiguration, err)
+	}
+	if rn.dryRun {
+		rn.backend = &dryRunBackend{}
+		log.Warn().Msg("dry run: not touching the backend, logging matches instead of performing actions")
 	}
 	if err := rn.backend.initialize(); err != nil {
-		return fmt.Errorf("failed to initialize backend: %w", err)
+		return fmt.Errorf("%w: failed to initialize backend: %s", ErrBackend, err)
 	}
 
 	// Rules
-	for n, r := range rn.configuration.Rules {
-		r.name = n
-		if err := r.initialize(rn); err != nil {
-			return fmt.Errorf(`failed to initialize rule "%s": %s`, n, err)
+	if err := rn.initializeRules(); err != nil {
+		return fmt.Errorf("%w: %s", ErrConfiguration, err)
+	}
+	if rn.dryRun {
+		for _, r := range rn.configuration.Rules {
+			r.action = &logAction{rule: r, extended: true}
 		}
 	}
 
 	return nil
+}
+
+// EnableDryRun makes Initialize skip the backend and replaces all actions
+// with ["log", "extended"].
+func (rn *Runner) EnableDryRun() {
+	rn.dryRun = true
 }
 
 func (rn *Runner) Finalize() error {

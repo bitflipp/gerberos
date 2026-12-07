@@ -10,7 +10,8 @@ User=gerberos
 # Needed to read the journal. Add further groups (e.g. adm) to read log files.
 SupplementaryGroups=systemd-journal
 WorkingDirectory=/home/gerberos
-ExecStart=/home/gerberos/gerberos -c /home/gerberos/gerberos.toml
+ExecStartPre=/home/gerberos/gerberos check -q -c /home/gerberos/gerberos.toml
+ExecStart=/home/gerberos/gerberos run -c /home/gerberos/gerberos.toml
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 # Use saveFilePath = "/var/lib/gerberos/gerberos.save"
 StateDirectory=gerberos
