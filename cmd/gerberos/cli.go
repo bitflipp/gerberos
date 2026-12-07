@@ -44,6 +44,7 @@ Exit codes:
   1  nothing found (test: no match, unban: address not banned)
   2  usage error or invalid configuration
   3  backend error (ipset/nft failed, missing privileges)
+  4  aborted at a confirmation prompt
 `
 
 type cli struct {
@@ -409,6 +410,11 @@ they were logged at, which matters for occurrences.`,
 					if len(s.Triggered) > 0 {
 						fmt.Fprintf(c.stderr, "would trigger %s for: %s\n", strings.Join(cfg.Rules[args[0]].Action, " "), strings.Join(s.Triggered, ", "))
 					}
+					if o := cfg.Rules[args[0]].Occurrences; in != nil && o != nil && s.Matches > 0 {
+						fmt.Fprintf(c.stderr, "warning: occurrences (%s) were evaluated with the time each line was read, not the time it was\n"+
+							"logged, so lines of an old log count as if they had all just happened; use --no-occurrences for raw matches\n",
+							strings.Join(o, " within "))
+					}
 					if s.Matches == 0 {
 						return &exitError{exitNotFound, nil}
 					}
@@ -542,7 +548,7 @@ terminal, -y is required.`,
 						fmt.Fprint(c.stderr, "Remove all bans? [y/N] ")
 						a, _ := bufio.NewReader(c.stdin).ReadString('\n')
 						if a = strings.ToLower(strings.TrimSpace(a)); a != "y" && a != "yes" {
-							return &exitError{exitNotFound, errors.New("aborted")}
+							return &exitError{exitAborted, errors.New("aborted")}
 						}
 					}
 					rn, err := c.attach()

@@ -22,6 +22,7 @@ const (
 	exitNotFound = 1
 	exitUsage    = 2
 	exitBackend  = 3
+	exitAborted  = 4
 )
 
 // exitError carries the exit code of a failed command.
@@ -31,6 +32,9 @@ type exitError struct {
 }
 
 func (e *exitError) Error() string {
+	if e.err == nil {
+		return fmt.Sprintf("exit status %d", e.code)
+	}
 	return e.err.Error()
 }
 

@@ -65,13 +65,13 @@ Global flags (also accepted after the command):
 
 - `run --dry-run` neither touches the backend nor performs actions, but logs every match (like `["log", "extended"]`). No privileges are needed.
 - `check` validates the configuration including all rules without touching the backend or starting sources. It is suitable for `ExecStartPre=` and CI.
-- `test` helps writing regexps: it applies a rule's regexps, the ignore list and the occurrences to lines read from a file, from stdin (`-`) or, if omitted, from the rule's source until interrupted. Matches go to stdout (`--json` for one object per match), a summary goes to stderr. `--regexp` tries an expression without editing the configuration, `--no-occurrences` disables the occurrences option. Note that lines are timestamped when read, so occurrences of an old log are counted as if they happened right now.
+- `test` helps writing regexps: it applies a rule's regexps, the ignore list and the occurrences to lines read from a file, from stdin (`-`) or, if omitted, from the rule's source until interrupted. Matches go to stdout (`--json` for one object per match), a summary goes to stderr. `--regexp` tries an expression without editing the configuration, `--no-occurrences` disables the occurrences option. Note that lines are timestamped when read, so occurrences of an old log are counted as if they happened right now; `test` prints a warning in that case.
   ```
   journalctl -u sshd -n 5000 | gerberos test sshd -
   ```
 - `list`, `ban`, `unban`, `flush` and `save` operate directly on the sets of a running gerberos, there is no IPC. They need the same privileges as the daemon (`CAP_NET_ADMIN`) and use the backend, `ipv6Prefix` and `ignore` options of the configuration. `ban` refuses addresses on the ignore list unless `--force` is given. `flush` asks for confirmation, `-y` skips it and is required if stdin is not a terminal.
 
-Exit codes: 0 success (`test`: at least one match), 1 nothing found (`test`: no match, `unban`: address not banned), 2 usage error or invalid configuration, 3 backend error.
+Exit codes: 0 success (`test`: at least one match), 1 nothing found (`test`: no match, `unban`: address not banned), 2 usage error or invalid configuration, 3 backend error, 4 aborted at a confirmation prompt.
 
 ## Build
 

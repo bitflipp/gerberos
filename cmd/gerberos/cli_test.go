@@ -124,7 +124,7 @@ func TestCLITestStdin(t *testing.T) {
 	if n := strings.Count(c.stdout.String(), "\n"); n != 3 {
 		t.Errorf("expected 3 matches, got: %s", c.stdout.String())
 	}
-	for _, s := range []string{"3 lines, 3 matches, 2 distinct addresses, 1 ignored", "would trigger ban 1h for: 203.0.113.7"} {
+	for _, s := range []string{"3 lines, 3 matches, 2 distinct addresses, 1 ignored", "would trigger ban 1h for: 203.0.113.7", "warning: occurrences (2 within 1h) were evaluated"} {
 		if !strings.Contains(c.stderr.String(), s) {
 			t.Errorf("stderr %q does not contain %q", c.stderr.String(), s)
 		}
@@ -157,7 +157,7 @@ func TestCLIFlushConfirmation(t *testing.T) {
 	c := newTestCLI(t, "n\n")
 	c.isTerminal = func() bool { return true }
 	err := c.run([]string{"-c", cfg, "flush"})
-	if exitCode(err) != exitNotFound || !strings.Contains(c.stderr.String(), "Remove all bans? [y/N]") {
+	if exitCode(err) != exitAborted || !strings.Contains(c.stderr.String(), "Remove all bans? [y/N]") {
 		t.Errorf("expected abort, got %v, %s", err, c.stderr.String())
 	}
 
@@ -212,5 +212,25 @@ func TestExitCode(t *testing.T) {
 		if got := exitCode(err); got != want {
 			t.Errorf("exitCode(%v) = %d, want %d", err, got, want)
 		}
+	}
+}
+
+func TestExitErrorMessage(t *testing.T) {
+	if s := (&exitError{exitNotFound, nil}).Error(); s != "exit status 1" {
+		t.Errorf("unexpected message: %s", s)
+	}
+	if s := (&exitError{exitUsage, errors.New("x")}).Error(); s != "x" {
+		t.Errorf("unexpected message: %s", s)
+	}
+}
+
+func TestCLITestNoOccurrencesWarning(t *testing.T) {
+	cfg := writeTestFile(t, "gerberos.toml", testConfiguration)
+	c := newTestCLI(t, "from 203.0.113.7 port 1\n")
+	if err := c.run([]string{"test", "-c", cfg, "--no-occurrences", "sshd", "-"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(c.stderr.String(), "warning") {
+		t.Errorf("unexpected warning: %s", c.stderr.String())
 	}
 }
