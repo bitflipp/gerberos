@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/option-2-guardian-badge.svg" alt="gerberos" width="256" height="256">
+</p>
+
 # gerberos
 
 gerberos scans sources for lines matching regular expressions and containing IPv4 or IPv6 addresses and performs actions on those addresses.
