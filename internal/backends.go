@@ -18,6 +18,32 @@ type backend interface {
 	ban(ip net.IP, ipv6 bool, d time.Duration) error
 	save() error
 	finalize() error
+
+	// The following methods operate on the sets of an already initialized
+	// backend, possibly owned by another (daemon) process.
+	list() ([]Ban, error)
+	unban(target string, ipv6 bool) error
+	flush() error
+	dump(w io.Writer) error
+}
+
+func newIpsetBackend(rn *Runner) *ipsetBackend {
+	return &ipsetBackend{
+		runner:     rn,
+		chainName:  "gerberos",
+		ipset4Name: "gerberos4",
+		ipset6Name: "gerberos6",
+	}
+}
+
+func newNftBackend(rn *Runner) *nftBackend {
+	return &nftBackend{
+		runner:     rn,
+		table4Name: "gerberos4",
+		table6Name: "gerberos6",
+		set4Name:   "set4",
+		set6Name:   "set6",
+	}
 }
 
 type ipsetBackend struct {
@@ -142,16 +168,18 @@ func (b *ipsetBackend) save() error {
 	if p == "" {
 		return nil
 	}
-	return writeSaveFile(p, func(w io.Writer) error {
-		// Only save the ipsets managed by gerberos. Restoring sets of other
-		// applications would fail as they already exist.
-		for _, n := range []string{b.ipset4Name, b.ipset6Name} {
-			if _, _, err := b.runner.executor.executeWithStd(nil, w, "ipset", "save", n); err != nil {
-				return err
-			}
+	return writeSaveFile(p, b.dump)
+}
+
+func (b *ipsetBackend) dump(w io.Writer) error {
+	// Only save the ipsets managed by gerberos. Restoring sets of other
+	// applications would fail as they already exist.
+	for _, n := range []string{b.ipset4Name, b.ipset6Name} {
+		if s, _, err := b.runner.executor.executeWithStd(nil, w, "ipset", "save", n); err != nil {
+			return backendError("ipset", s, err)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (b *ipsetBackend) restoreIpsets() error {
@@ -169,10 +197,6 @@ func (b *ipsetBackend) restoreIpsets() error {
 }
 
 func (b *ipsetBackend) initialize() error {
-	b.chainName = "gerberos"
-	b.ipset4Name = "gerberos4"
-	b.ipset6Name = "gerberos6"
-
 	// Check privileges
 	if s, _, err := b.runner.executor.execute("ipset", "list"); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
@@ -323,13 +347,17 @@ func (b *nftBackend) save() error {
 	if p == "" {
 		return nil
 	}
-	return writeSaveFile(p, func(w io.Writer) error {
-		if _, _, err := b.runner.executor.executeWithStd(nil, w, "nft", "list", "set", "ip", b.table4Name, b.set4Name); err != nil {
-			return err
-		}
-		_, _, err := b.runner.executor.executeWithStd(nil, w, "nft", "list", "set", "ip6", b.table6Name, b.set6Name)
-		return err
-	})
+	return writeSaveFile(p, b.dump)
+}
+
+func (b *nftBackend) dump(w io.Writer) error {
+	if s, _, err := b.runner.executor.executeWithStd(nil, w, "nft", "list", "set", "ip", b.table4Name, b.set4Name); err != nil {
+		return backendError("nft", s, err)
+	}
+	if s, _, err := b.runner.executor.executeWithStd(nil, w, "nft", "list", "set", "ip6", b.table6Name, b.set6Name); err != nil {
+		return backendError("nft", s, err)
+	}
+	return nil
 }
 
 func (b *nftBackend) restoreSets() error {
@@ -347,11 +375,6 @@ func (b *nftBackend) restoreSets() error {
 }
 
 func (b *nftBackend) initialize() error {
-	b.table4Name = "gerberos4"
-	b.table6Name = "gerberos6"
-	b.set4Name = "set4"
-	b.set6Name = "set6"
-
 	// Check privileges
 	if s, _, err := b.runner.executor.execute("nft", "list", "ruleset"); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
@@ -432,4 +455,25 @@ func (b *testBackend) save() error {
 
 func (b *testBackend) finalize() error {
 	return b.finalizeErr
+}
+
+func (b *testBackend) list() ([]Ban, error) {
+	return nil, nil
+}
+
+func (b *testBackend) unban(target string, ipv6 bool) error {
+	return nil
+}
+
+func (b *testBackend) flush() error {
+	return nil
+}
+
+func (b *testBackend) dump(w io.Writer) error {
+	return nil
+}
+
+// dryRunBackend does nothing. It is used in dry runs.
+type dryRunBackend struct {
+	testBackend
 }
